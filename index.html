@@ -772,7 +772,9 @@
 
         <!-- BOTTOM FILES -->
         <div class="panel bottomFiles">
+          <!-- FILESYSTEM (unchanged) -->
           <div class="panelTitle">FILESYSTEM</div>
+
           <div class="fileGrid">
             <div class="file">
               <div class="icon folder"></div>
@@ -815,7 +817,64 @@
               <div class="name">tmp</div>
             </div>
           </div>
+
           <div class="scrollBarFake"></div>
+
+          <!-- SPACING -->
+          <div style="height: 12px"></div>
+
+          <!-- CITY SCAN -->
+          <div class="panelTitle">CITY SCAN</div>
+
+          <div class="cityWrap">
+            <canvas id="cityMap"></canvas>
+
+            <div class="cityHUD">
+              <div class="cityLine">
+                <span class="k">MODE</span><span class="v">URBAN SWEEP</span>
+              </div>
+              <div class="cityLine">
+                <span class="k">SECTOR</span
+                ><span class="v" id="sectorLine">D-17</span>
+              </div>
+              <div class="cityLine">
+                <span class="k">LOCK</span
+                ><span class="v" id="lockLine">SEARCHING…</span>
+              </div>
+              <div class="cityLine">
+                <span class="k">SIG</span><span class="v" id="sigLine">—</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- SPACING -->
+          <div style="height: 12px"></div>
+
+          <!-- WORLD VIEW (ADDED) -->
+          <div class="panelTitle">WORLD VIEW</div>
+
+          <div class="worldMapWrap">
+            <canvas id="worldMap"></canvas>
+
+            <!-- reuse the exact same HUD style so it matches CITY SCAN -->
+            <div class="cityHUD">
+              <div class="cityLine">
+                <span class="k">MODE</span><span class="v">GLOBAL WATCH</span>
+              </div>
+              <div class="cityLine">
+                <span class="k">EVENTS</span
+                ><span class="v" id="worldEvents">—</span>
+              </div>
+              <div class="cityLine">
+                <span class="k">HEAT</span
+                ><span class="v" id="worldHeat">—</span>
+              </div>
+              <div class="cityLine">
+                <span class="k">LINK</span
+                ><span class="v" id="worldLink">STABLE</span>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- KEYBOARD -->
@@ -872,8 +931,62 @@
 
     <script>
       /* ============================================================
-   1) LOADER → HUD TRANSITION
-   ============================================================ */
+         0) SAFE GLOBAL TERMINAL API STUB (so voice-hud.js can call it BEFORE terminal init)
+         - Queues commands until the real terminal binds.
+         ============================================================ */
+      (function () {
+        const existing = window.TerminalAPI || {};
+        const queue = existing.__queue || [];
+        const readyCbs = existing.__readyCbs || [];
+
+        window.TerminalAPI = existing;
+
+        existing.__queue = queue;
+        existing.__readyCbs = readyCbs;
+        existing.__ready = !!existing.__ready;
+
+        existing.run =
+          existing.run ||
+          function (cmd) {
+            queue.push(String(cmd ?? ""));
+          };
+
+        existing.focus =
+          existing.focus ||
+          function () {
+            /* no-op until bound */
+          };
+
+        existing.onReady =
+          existing.onReady ||
+          function (cb) {
+            if (typeof cb !== "function") return;
+            if (existing.__ready) cb();
+            else readyCbs.push(cb);
+          };
+
+        existing.waitReady =
+          existing.waitReady ||
+          function () {
+            return new Promise((resolve) => existing.onReady(resolve));
+          };
+
+        window.addEventListener("error", (e) => {
+          try {
+            console.error("[GLOBAL ERROR]", e.error || e.message || e);
+          } catch {}
+        });
+
+        window.addEventListener("unhandledrejection", (e) => {
+          try {
+            console.error("[UNHANDLED PROMISE]", e.reason || e);
+          } catch {}
+        });
+      })();
+
+      /* ============================================================
+         1) LOADER → HUD TRANSITION
+         ============================================================ */
       (function () {
         const WEBSITE_NAME = "Terminal";
         const RUN_MS = 6000;
@@ -887,6 +1000,16 @@
         const term = document.getElementById("loaderTerm");
         const terminalWord = document.getElementById("terminalWord");
         const hud = document.getElementById("hud");
+
+        if (!overlay || !scroller || !term || !terminalWord || !hud) {
+          try {
+            const hudEl = document.getElementById("hud");
+            const overlayEl = document.getElementById("overlay");
+            if (overlayEl) overlayEl.classList.add("hide");
+            if (hudEl) hudEl.classList.add("show");
+          } catch {}
+          return;
+        }
 
         const rand = (a, b) => Math.floor(a + Math.random() * (b - a + 1));
         const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -1185,7 +1308,6 @@
                   overlay.classList.add("hide");
                   setTimeout(() => {
                     hud.classList.add("show");
-                    // focus terminal input when HUD shows
                     setTimeout(() => {
                       const inp = document.getElementById("termInput");
                       if (inp) inp.focus();
@@ -1203,8 +1325,8 @@
       })();
 
       /* ============================================================
-   2) HUD ANIMATIONS (clock, globe spin, moving graphs)
-   ============================================================ */
+         2) HUD ANIMATIONS (clock, globe spin, moving graphs)
+         ============================================================ */
       (function () {
         const clockEl = document.getElementById("clock");
         const dateLine = document.getElementById("dateLine");
@@ -1222,10 +1344,26 @@
 
         const globeGrid = document.getElementById("globeGrid");
 
+        if (
+          !clockEl ||
+          !dateLine ||
+          !uptimeLine ||
+          !cpuPath ||
+          !netPath ||
+          !memFill ||
+          !pingLine ||
+          !upLine ||
+          !downLine ||
+          !ipLine ||
+          !latlon ||
+          !globeGrid
+        ) {
+          return;
+        }
+
         const rand = (a, b) => Math.floor(a + Math.random() * (b - a + 1));
         const pad2 = (n) => String(n).padStart(2, "0");
 
-        // uptime
         const bootAt = Date.now() - rand(5 * 60 * 1000, 6 * 60 * 60 * 1000);
 
         function tickClock() {
@@ -1262,18 +1400,15 @@
         tickClock();
         setInterval(tickClock, 250);
 
-        // Globe "spin" by moving the grid texture
         let gx = 0;
         function spinGlobe() {
-          gx = (gx + 0.6) % 180; // speed
+          gx = (gx + 0.6) % 180;
           globeGrid.style.transform = `translateX(${-gx}px)`;
           requestAnimationFrame(spinGlobe);
         }
         requestAnimationFrame(spinGlobe);
 
-        // Graph animation helper
         function updatePath(pathEl, points, height) {
-          // points: array 0..1
           const step = 220 / (points.length - 1);
           let d = `M0,${height - points[0] * height}`;
           for (let i = 1; i < points.length; i++) {
@@ -1284,7 +1419,6 @@
           pathEl.setAttribute("d", d);
         }
 
-        // CPU & NET time-series
         const cpu = Array.from({ length: 12 }, () => Math.random() * 0.6 + 0.2);
         const net = Array.from(
           { length: 12 },
@@ -1292,7 +1426,6 @@
         );
 
         function drift(arr, min, max, jitter) {
-          // push one new value, remove oldest
           const last = arr[arr.length - 1];
           let next = last + (Math.random() - 0.5) * jitter;
           next = Math.max(min, Math.min(max, next));
@@ -1301,22 +1434,18 @@
         }
 
         function tickGraphs() {
-          // CPU: more “spiky”
           drift(cpu, 0.08, 0.98, 0.28);
           updatePath(cpuPath, cpu, 50);
 
-          // NET: smoother
           drift(net, 0.1, 0.95, 0.18);
           updatePath(netPath, net, 60);
 
-          // Memory bar subtle breathe
           const mem =
             0.55 +
             Math.sin(Date.now() / 1800) * 0.08 +
             (Math.random() - 0.5) * 0.01;
           memFill.style.width = `${Math.max(0.35, Math.min(0.88, mem)) * 100}%`;
 
-          // stats wiggle
           const ping = rand(9, 28);
           pingLine.textContent = `${ping}ms`;
 
@@ -1333,7 +1462,6 @@
           upLine.textContent = `${upGb} GB`;
           downLine.textContent = `${downGb} GB`;
 
-          // tiny IP / latlon flicker sometimes (cosmetic)
           if (Math.random() < 0.02) {
             ipLine.textContent = `${rand(10, 220)}.${rand(0, 255)}.${rand(
               0,
@@ -1352,14 +1480,26 @@
       })();
 
       /* ============================================================
-   3) INTERACTIVE TERMINAL (MAIN - bash)
-   Commands + "hacker 101011" spam effect
-   ============================================================ */
+         3) INTERACTIVE TERMINAL (MAIN - bash)
+         - FIXED: normalizes commands so voice "ping." / "ping " / "Ping" still works
+         - FIXED: TerminalAPI runs identical path to Enter key
+         - ADDED: listens for CustomEvent("TerminalRun") so voice-hud fallback ALWAYS works
+         ============================================================ */
       (function () {
         const out = document.getElementById("centerTerminal");
         const input = document.getElementById("termInput");
 
-        // Safe HTML escape
+        if (!out || !input) {
+          try {
+            console.error("Terminal elements missing:", { out, input });
+            const hudEl = document.getElementById("hud");
+            const overlayEl = document.getElementById("overlay");
+            if (overlayEl) overlayEl.classList.add("hide");
+            if (hudEl) hudEl.classList.add("show");
+          } catch {}
+          return;
+        }
+
         const esc = (s) =>
           String(s)
             .replaceAll("&", "&amp;")
@@ -1380,7 +1520,6 @@
         }
 
         function randBinLine() {
-          // builds a “hacker-ish” binary line with uneven spacing & occasional digits
           const chunks = [];
           const n = Math.floor(4 + Math.random() * 12);
           for (let i = 0; i < n; i++) {
@@ -1393,7 +1532,6 @@
             }
             chunks.push(chunk);
           }
-          // random spacing (some double spaces)
           return chunks.join(Math.random() < 0.5 ? " " : "  ");
         }
 
@@ -1413,7 +1551,6 @@
           const started = performance.now();
 
           streamTimer = setInterval(() => {
-            // bursty output
             const burst = Math.random() < 0.25 ? 4 : 2;
             for (let i = 0; i < burst; i++) writeLine(randBinLine());
             if (performance.now() - started > ms) {
@@ -1424,11 +1561,8 @@
           }, interval);
         }
 
-        /* =========================
-           NEW: helper for `open <url>`
-           ========================= */
         function openLinkFromCmd(fullCmd) {
-          let raw = fullCmd.trim().slice(5).trim(); // remove "open "
+          let raw = fullCmd.trim().slice(5).trim();
           if (!raw) {
             writeLine("usage: open <url>");
             return;
@@ -1450,12 +1584,7 @@
           }
         }
 
-        /* =========================
-           NEW: storage info (best-effort)
-           - Navigator StorageManager gives quota/usage in some browsers/https only
-           ========================= */
         async function showStorage() {
-          // LocalStorage used is always measurable
           let lsBytes = 0;
           try {
             for (let i = 0; i < localStorage.length; i++) {
@@ -1480,7 +1609,6 @@
           writeLine("STORAGE:");
           writeLine(`  localStorage approx: ${pretty(lsBytes)} (rough)`);
 
-          // Browser quota/usage (not always available)
           if (navigator.storage && navigator.storage.estimate) {
             try {
               const est = await navigator.storage.estimate();
@@ -1501,7 +1629,6 @@
           }
         }
 
-        // You can define your own commands here:
         const COMMANDS = {
           help: () =>
             writeBlock([
@@ -1563,34 +1690,69 @@
           },
         };
 
-        // boot text
         writeBlock(["Terminal ready.", "Type 'help' for commands.", ""]);
 
+        // ✅ Normalize commands (voice often adds punctuation/spacing)
+        function normalizeCmd(s) {
+          return String(s ?? "")
+            .trim()
+            .replace(/\s+/g, " ")
+            .replace(/[^\w\s.:/-]+/g, "") // strips stray punctuation like "ping."
+            .trim()
+            .toLowerCase();
+        }
+
         function runCommand(raw) {
-          const cmd = raw.trim();
-          if (!cmd) return;
+          const original = String(raw ?? "")
+            .replace(/\r?\n/g, " ")
+            .trim();
+          if (!original) return;
 
-          promptEcho(cmd);
+          const cmdNorm = normalizeCmd(original);
+          if (!cmdNorm) return;
 
-          // NEW: handle `open <url>` (must be direct user action to avoid popup-block)
-          if (cmd.toLowerCase().startsWith("open ")) {
-            openLinkFromCmd(cmd);
+          // echo original (looks real)
+          promptEcho(original);
+
+          // OPEN <url> (robust)
+          if (cmdNorm.startsWith("open ")) {
+            const m = original.match(/^\s*open\s+(.+)$/i);
+            let urlPart = m ? m[1] : "";
+
+            urlPart = urlPart.trim().replace(/^["']+|["']+$/g, "");
+            urlPart = urlPart.replace(/[)\]}>"']+$/g, "");
+            urlPart = urlPart.replace(/[.,!?]+$/g, "");
+
+            if (!urlPart) {
+              writeLine("usage: open <url>");
+              return;
+            }
+
+            openLinkFromCmd("open " + urlPart);
             return;
           }
 
-          // direct match first (so "exec order 66" works)
-          if (COMMANDS[cmd]) {
-            COMMANDS[cmd]();
+          // direct match (normalized)
+          if (Object.prototype.hasOwnProperty.call(COMMANDS, cmdNorm)) {
+            try {
+              COMMANDS[cmdNorm]();
+            } catch (e) {
+              writeLine(
+                `[error] ${cmdNorm}: ${String(
+                  (e && e.message) || e || "unknown"
+                )}`
+              );
+            }
             return;
           }
 
-          // small quality: allow "exec ..." to be custom-mapped later
-          if (cmd.startsWith("exec ")) {
-            writeLine(`unknown exec target: ${cmd.slice(5)}`);
+          // exec fallback
+          if (cmdNorm.startsWith("exec ")) {
+            writeLine(`unknown exec target: ${cmdNorm.slice(5)}`);
             return;
           }
 
-          writeLine(`command not found: ${cmd}`);
+          writeLine(`command not found: ${cmdNorm}`);
         }
 
         input.addEventListener("keydown", (e) => {
@@ -1603,10 +1765,60 @@
           }
         });
 
-        // auto-focus when clicking anywhere in center panel
         out.addEventListener("mousedown", () => input.focus());
+
+        // ✅✅ ADDED: Event bridge listener so voice-hud.js fallback always executes
+        window.addEventListener("TerminalRun", (e) => {
+          try {
+            const cmd = e && e.detail ? e.detail.cmd : "";
+            runCommand(String(cmd ?? ""));
+          } catch (err) {
+            writeLine(
+              `[error] TerminalRun: ${String((err && err.message) || err)}`
+            );
+          }
+        });
+
+        // Bind TerminalAPI + flush queued commands
+        const api = window.TerminalAPI || {};
+        window.TerminalAPI = api;
+
+        api.focus = () => input && input.focus();
+        api.run = (c) => runCommand(String(c ?? ""));
+        api.print =
+          api.print ||
+          function (line) {
+            writeLine(String(line ?? ""));
+          };
+
+        api.__ready = true;
+
+        try {
+          const q = Array.isArray(api.__queue) ? api.__queue : [];
+          if (q.length) {
+            while (q.length) {
+              const next = q.shift();
+              if (String(next ?? "").trim()) runCommand(String(next));
+            }
+          }
+        } catch {}
+
+        try {
+          const cbs = Array.isArray(api.__readyCbs) ? api.__readyCbs : [];
+          while (cbs.length) {
+            const cb = cbs.shift();
+            try {
+              if (typeof cb === "function") cb();
+            } catch {}
+          }
+        } catch {}
+
+        try {
+          window.dispatchEvent(new CustomEvent("TerminalAPIReady"));
+        } catch {}
       })();
     </script>
+
     <!-- Hand tracking + 3D (CDNs) -->
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.min.js"></script>
@@ -1615,6 +1827,12 @@
     <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
 
     <!-- Your separate script -->
+
+    <!-- Your voice script -->
     <script src="./gesture-hud.js"></script>
+    <script src="./particles-overlay.js"></script>
+    <script src="./voice-hud.js"></script>
+    <script src="./hacker-map.js"></script>
+    <script src="./world-map.js"></script>
   </body>
 </html>
